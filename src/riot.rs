@@ -15,7 +15,6 @@ pub const LAUNCH_ARGS: [&str; 2] = ["--launch-product=valorant", "--launch-patch
 
 pub const CLIENT_EXE: &str = "RiotClientServices.exe";
 const DEFAULT_CLIENT: &str = r"C:\Riot Games\Riot Client\RiotClientServices.exe";
-const DEFAULT_GAME_DIR: &str = r"C:\Riot Games\VALORANT\live";
 
 /// Finds `RiotClientServices.exe`. Order: the path from the config (if the
 /// file exists), `RiotClientInstalls.json`, then the default install path.
@@ -58,24 +57,6 @@ pub fn start_processes(client: &Path) -> Vec<String> {
         names.push(name.to_owned());
     }
     names
-}
-
-/// `VALORANT.exe` of the live install, for the shortcut icon. The keys of
-/// `associated_client` are the game folders.
-pub fn valorant_exe() -> Option<PathBuf> {
-    let dirs: Vec<PathBuf> = installs_json()
-        .as_ref()
-        .and_then(|json| json.get("associated_client")?.as_object())
-        .map(|map| {
-            map.keys()
-                .map(|k| PathBuf::from(k.replace('/', "\\")))
-                .collect()
-        })
-        .unwrap_or_default();
-    dirs.into_iter()
-        .chain([PathBuf::from(DEFAULT_GAME_DIR)])
-        .map(|dir| dir.join(BOOTSTRAP_PROCESS))
-        .find(|path| path.is_file())
 }
 
 fn installs_json() -> Option<Value> {

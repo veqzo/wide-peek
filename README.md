@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/banner.svg" width="100%" alt="widepeek logo">
+
 <img src="docs/assets/hero.svg" width="100%" alt="widepeek: true stretched for Valorant. One click to play, always back to native.">
 
 <a href="https://github.com/veqzo/wide-peek/releases/latest"><img src="docs/assets/button-download.svg" height="48" alt="Download for Windows"></a>&nbsp;
