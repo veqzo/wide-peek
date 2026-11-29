@@ -24,7 +24,6 @@ pub fn locations() -> anyhow::Result<[PathBuf; 2]> {
 pub struct Shortcut<'a> {
     pub target: &'a Path,
     pub args: &'a str,
-    pub icon: &'a Path,
     pub description: &'a str,
 }
 
@@ -40,7 +39,8 @@ pub fn create(path: &Path, link: &Shortcut<'_>) -> anyhow::Result<()> {
         shell.SetPath(&HSTRING::from(link.target))?;
         shell.SetArguments(&HSTRING::from(link.args))?;
         shell.SetDescription(&HSTRING::from(link.description))?;
-        shell.SetIconLocation(&HSTRING::from(link.icon), 0)?;
+        // The target exe carries the widepeek icon.
+        shell.SetIconLocation(&HSTRING::from(link.target), 0)?;
         if let Some(dir) = link.target.parent() {
             shell.SetWorkingDirectory(&HSTRING::from(dir))?;
         }

@@ -11,7 +11,7 @@ use crate::cli::SetupArgs;
 use crate::config::{self, Config};
 use crate::display::{self, DisplayInfo, DisplayMode};
 use crate::shortcut::{self, Shortcut};
-use crate::{autostart, console, customres, elevation, instance, restore, riot, state, system};
+use crate::{autostart, console, customres, elevation, instance, restore, state, system};
 
 /// Valorant needs at least this width, and narrower modes make no sense.
 const MIN_STRETCH_WIDTH: u32 = 640;
@@ -316,11 +316,9 @@ fn ask_number(what: &str, default: u32) -> anyhow::Result<u32> {
 }
 
 fn create_shortcuts(exe: &std::path::Path) -> anyhow::Result<()> {
-    let icon = riot::valorant_exe().unwrap_or_else(|| exe.to_path_buf());
     let link = Shortcut {
         target: exe,
         args: "launch",
-        icon: &icon,
         description: "Start Valorant in true stretched resolution",
     };
     for path in shortcut::locations()? {
