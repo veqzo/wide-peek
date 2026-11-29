@@ -9,6 +9,7 @@
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr::{NonNull, null_mut};
+use std::sync::Mutex;
 
 use anyhow::{Context, bail};
 use windows::Win32::System::LibraryLoader::{
@@ -30,6 +31,7 @@ const ADLX_OK: i32 = 0;
 const ADLX_ALREADY_ENABLED: i32 = 1;
 const ADLX_ALREADY_INITIALIZED: i32 = 2;
 const ADLX_FAIL: i32 = 3;
+const ADLX_BAD_VER: i32 = 5;
 const ADLX_NOT_SUPPORTED: i32 = 12;
 
 const RESULT_NAMES: [&str; 19] = [
@@ -295,16 +297,39 @@ impl Drop for Iface {
     }
 }
 
-/// An initialized ADLX. Drop calls `ADLXTerminate`. The library stays
-/// loaded: ADLX can keep worker threads until the process ends.
-struct Session {
+/// Process-wide ADLX session. ADLX keeps worker threads and global state
+/// inside `amdadlx64.dll` until the process ends, so calling `ADLXTerminate`
+/// and `ADLXInitialize` again in the same process without unloading can fail or
+/// crash on some driver versions. Keeping one session until `shutdown` avoids
+/// re-initializing `amdadlx64.dll`.
+#[derive(Clone, Copy)]
+struct SystemPtr(NonNull<c_void>);
+
+// SAFETY: `IADLXSystem` is a process-wide COM-like singleton; access is
+// serialized by `RUNTIME` during initialization and shutdown.
+unsafe impl Send for SystemPtr {}
+
+#[derive(Clone, Copy)]
+struct Runtime {
+    system: SystemPtr,
     terminate: FnTerminate,
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        // SAFETY: balances a successful ADLXInitialize.
-        let code = unsafe { (self.terminate)() };
+static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
+
+fn lock_runtime() -> std::sync::MutexGuard<'static, Option<Runtime>> {
+    RUNTIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Terminates the process-wide ADLX session, if one was started. Call once at
+/// process exit after all `Amd` instances have been dropped.
+pub fn shutdown() {
+    let runtime = lock_runtime().take();
+    if let Some(rt) = runtime {
+        // SAFETY: balances the single successful ADLXInitialize in `init_runtime`.
+        let code = unsafe { (rt.terminate)() };
         if code != ADLX_OK {
             warn!("ADLXTerminate returned {}", result_name(code));
         }
@@ -313,10 +338,8 @@ impl Drop for Session {
 
 /// ADLX for one display.
 pub struct Amd {
-    // Fields drop in this order: the interfaces before the session.
     display: Iface,
     display_services: Iface,
-    _session: Session,
     display_name: String,
 }
 
@@ -351,39 +374,7 @@ impl Amd {
     }
 
     fn load(display_name: &str) -> anyhow::Result<Self> {
-        // Only System32, so a planted DLL next to the exe cannot load.
-        // SAFETY: plain library load from the system folder.
-        let module =
-            unsafe { LoadLibraryExW(w!("amdadlx64.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
-                .context("amdadlx64.dll is not installed")?;
-        if let Some(query) = export::<FnQueryFullVersion>(module, s!("ADLXQueryFullVersion")) {
-            let mut version = 0u64;
-            // SAFETY: valid output pointer.
-            if unsafe { query(&mut version) } == ADLX_OK {
-                info!("ADLX version {}", version_text(version));
-            }
-        }
-        let terminate = export::<FnTerminate>(module, s!("ADLXTerminate"))
-            .context("amdadlx64.dll has no ADLXTerminate")?;
-        let mut system = null_mut();
-        let code = if let Some(init2) = export::<FnInitialize2>(module, s!("ADLXInitialize2")) {
-            let mut mapping = null_mut();
-            // SAFETY: valid output pointers.
-            unsafe { init2(ADLX_FULL_VERSION, &mut system, &mut mapping) }
-        } else {
-            let init = export::<FnInitialize>(module, s!("ADLXInitialize"))
-                .context("amdadlx64.dll has no ADLXInitialize")?;
-            // SAFETY: valid output pointer.
-            unsafe { init(ADLX_FULL_VERSION, &mut system) }
-        };
-        if !matches!(
-            code,
-            ADLX_OK | ADLX_ALREADY_ENABLED | ADLX_ALREADY_INITIALIZED
-        ) {
-            bail!("ADLXInitialize failed: {}", result_name(code));
-        }
-        let session = Session { terminate };
-        let system = NonNull::new(system).context("ADLXInitialize gave no system")?;
+        let system = runtime()?;
 
         let display_services =
             system_get(system, SYS_GET_DISPLAYS_SERVICES, "GetDisplaysServices")?;
@@ -407,10 +398,75 @@ impl Amd {
         Ok(Self {
             display,
             display_services,
-            _session: session,
             display_name: display_name.to_owned(),
         })
     }
+}
+
+fn runtime() -> anyhow::Result<NonNull<c_void>> {
+    let mut guard = lock_runtime();
+    if let Some(rt) = *guard {
+        return Ok(rt.system.0);
+    }
+    let rt = init_runtime()?;
+    *guard = Some(rt);
+    Ok(rt.system.0)
+}
+
+fn init_runtime() -> anyhow::Result<Runtime> {
+    // Only System32, so a planted DLL next to the exe cannot load.
+    // SAFETY: plain library load from the system folder.
+    let module = unsafe { LoadLibraryExW(w!("amdadlx64.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+        .context("amdadlx64.dll is not installed")?;
+    if let Some(query) = export::<FnQueryFullVersion>(module, s!("ADLXQueryFullVersion")) {
+        let mut version = 0u64;
+        // SAFETY: valid output pointer.
+        if unsafe { query(&mut version) } == ADLX_OK {
+            info!("ADLX version {}", version_text(version));
+        }
+    }
+    let terminate = export::<FnTerminate>(module, s!("ADLXTerminate"))
+        .context("amdadlx64.dll has no ADLXTerminate")?;
+    let (mut code, mut system) =
+        call_initialize(module, s!("ADLXInitialize2"), s!("ADLXInitialize"))?;
+    if code == ADLX_BAD_VER {
+        info!("ADLX version mismatch, retrying with incompatible-driver init");
+        (code, system) = call_initialize(
+            module,
+            s!("ADLXInitializeWithIncompatibleDriver2"),
+            s!("ADLXInitializeWithIncompatibleDriver"),
+        )?;
+    }
+    if !matches!(
+        code,
+        ADLX_OK | ADLX_ALREADY_ENABLED | ADLX_ALREADY_INITIALIZED
+    ) {
+        bail!("ADLXInitialize failed: {}", result_name(code));
+    }
+    let system = NonNull::new(system).context("ADLXInitialize gave no system")?;
+    Ok(Runtime {
+        system: SystemPtr(system),
+        terminate,
+    })
+}
+
+fn call_initialize(
+    module: windows::Win32::Foundation::HMODULE,
+    init2_name: PCSTR,
+    init_name: PCSTR,
+) -> anyhow::Result<(i32, *mut c_void)> {
+    let mut system = null_mut();
+    let code = if let Some(init2) = export::<FnInitialize2>(module, init2_name) {
+        let mut mapping = null_mut();
+        // SAFETY: valid output pointers.
+        unsafe { init2(ADLX_FULL_VERSION, &mut system, &mut mapping) }
+    } else {
+        let init = export::<FnInitialize>(module, init_name)
+            .context("amdadlx64.dll has no ADLXInitialize")?;
+        // SAFETY: valid output pointer.
+        unsafe { init(ADLX_FULL_VERSION, &mut system) }
+    };
+    Ok((code, system))
 }
 
 /// Calls an `IADLXSystem` getter. The system object is not an
@@ -567,6 +623,12 @@ mod tests {
         assert!(match_desktop(&[entry(0, &[])], rect(0, 0)).is_err());
     }
 
+    #[test]
+    fn shutdown_without_init_is_a_noop() {
+        shutdown();
+        shutdown();
+    }
+
     /// Needs an AMD GPU. Read-only: it never changes the display.
     /// Run with `cargo test -- --ignored adlx_reads_unelevated`.
     #[test]
@@ -584,5 +646,12 @@ mod tests {
         amd.applied_resolution()
             .expect("cannot read the applied resolution");
         amd.scaling().expect("cannot read the GPU scaling");
+        drop(amd);
+        let second = Amd::load(&display.name).expect("ADLX reload failed");
+        second
+            .scaling()
+            .expect("cannot read scaling on second load");
+        drop(second);
+        shutdown();
     }
 }

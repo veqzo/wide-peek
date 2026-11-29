@@ -73,9 +73,13 @@ pub(super) struct CustomResolution {
 
 type FnGetValue = unsafe extern "C" fn(*mut c_void, *mut CustomResolution) -> i32;
 /// The C header takes the struct by value. The x64 ABI passes a struct of
-/// this size as a pointer to a copy, so the pointer is the same call.
+/// this size as a pointer to a 16-byte-aligned copy.
 type FnSetValue = unsafe extern "C" fn(*mut c_void, *const CustomResolution) -> i32;
 type FnInPtr = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
+
+/// 16-byte-aligned wrapper for passing `CustomResolution` to `SetValue`.
+#[repr(C, align(16))]
+struct AlignedCustomResolution(CustomResolution);
 
 fn value(resolution: &Iface) -> Result<CustomResolution, AdlxError> {
     let mut value = CustomResolution::default();
@@ -385,8 +389,10 @@ impl CustomResBackend for Amd {
             );
         }
         let entry = new_entry(native_entry, mode)?;
-        // SAFETY: SetValue with a complete struct, see `FnSetValue`.
-        let code = unsafe { template.slot::<FnSetValue>(RES_SET_VALUE)(template.ptr(), &entry) };
+        let aligned = AlignedCustomResolution(entry);
+        // SAFETY: SetValue takes a 16-byte-aligned copy per the x64 ABI, see `FnSetValue`.
+        let code =
+            unsafe { template.slot::<FnSetValue>(RES_SET_VALUE)(template.ptr(), &aligned.0) };
         check(code, "DisplayResolution SetValue")?;
         mark_pending(&self.display_name, mode)?;
         // SAFETY: CreateNewResolution takes a display resolution object.
@@ -453,6 +459,7 @@ mod tests {
     fn struct_sizes_match_the_sdk() {
         assert_eq!(size_of::<TimingInfo>(), 44);
         assert_eq!(size_of::<CustomResolution>(), 68);
+        assert_eq!(align_of::<AlignedCustomResolution>(), 16);
     }
 
     #[test]

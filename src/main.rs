@@ -59,14 +59,16 @@ fn main() -> ExitCode {
         warn!("cannot restrict the DLL search path: {err}");
     }
 
-    match run(&command) {
+    let exit = match run(&command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!("{} failed: {err:#}", command.name());
             report_error(&command, &err);
             ExitCode::FAILURE
         }
-    }
+    };
+    customres::shutdown();
+    exit
 }
 
 fn run(command: &Command) -> anyhow::Result<()> {

@@ -7,7 +7,7 @@ mod adlx;
 mod nvapi;
 mod scaling;
 
-pub use adlx::clean_up_pending;
+pub use adlx::{clean_up_pending, shutdown};
 pub use scaling::{
     AMD_SCALING_MODE_MAX, AmdScaling, GpuScaling, ScalingBefore, ensure_gpu_scaling,
     keep_gpu_scaling, restore_gpu_scaling,

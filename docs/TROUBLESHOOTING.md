@@ -163,7 +163,7 @@ position.
 | `custom resolution cancelled` | You answered *n* at `Continue?`. Run setup again and press Enter. The screen can go black for a few seconds, then the old mode comes back on its own. |
 | `... Hz is above the native ... Hz` | widepeek never sets a higher refresh rate than the native one. Use `--hz` with the native rate or lower. |
 | `the computed pixel clock ... is above the native ...` | The chosen mode needs more bandwidth than the native mode. Use a smaller width or a lower refresh rate. |
-| `the AMD driver rejected ...`, `the AMD driver offers no custom resolutions` or `the AMD driver cannot create ...` | Open AMD Software > Gaming > Display > Custom Resolutions once and accept the agreement. Then run `widepeek setup` again, or create the mode there with the timing **CVT-RB**. |
+| `the AMD driver rejected ...`, `the AMD driver offers no custom resolutions` or `the AMD driver cannot create ...` | Open AMD Software > Gaming > Display > Custom Resolutions once and accept the agreement. Then run `widepeek setup` again, or create the mode there with **Timing Standard** set to **CVT-RB**. If `G.Refresh Rate` still shows a red mark, lower the color depth to 8 bpc or run `widepeek setup --hz 143` (or `120`). |
 | `no AMD ADLX support: ... ADLX_NOT_SUPPORTED` (log) | The driver has no ADLX support for this display. Update AMD Software, or create the mode by hand. |
 | `no AMD ADLX support: ... ADLX desktops ...` or `... (Eyefinity or duplicate)` (log) | widepeek cannot map the Windows display to one AMD display. Turn off Eyefinity or display duplication, or create the mode by hand. |
 | Intel GPU | Setup shows the manual steps for the driver panel. Create the mode there, then run `widepeek setup` again. |
